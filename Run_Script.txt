@@ -1,0 +1,155 @@
+# ============================================================
+# END-TO-END AIRFLOW PIPELINE RUN COMMANDS
+# Project: Amazon S3 -> Apache Airflow -> Pandas -> Snowflake
+# ============================================================
+
+# ------------------------------------------------------------
+# STEP 1: Create the real environment file from the template.
+# Run this only the first time, or when .env does not exist.
+# After running it, open .env and fill in real AWS and Snowflake values.
+# ------------------------------------------------------------
+cp .env.example .env
+
+
+# ------------------------------------------------------------
+# STEP 2: Run the Snowflake setup SQL manually in Snowflake.
+# This is not a terminal command.
+# Open this file in Snowflake worksheet and execute all SQL statements.
+# It creates warehouse, database, schema, and staging table.
+# ------------------------------------------------------------
+# include/sql/snowflake_setup.sql
+
+
+# ------------------------------------------------------------
+# STEP 3: Validate docker-compose.yaml and .env together.
+# This checks whether Docker Compose can read your configuration.
+# If this fails, fix docker-compose.yaml or .env before continuing.
+# ------------------------------------------------------------
+docker compose --env-file .env config
+
+
+# ------------------------------------------------------------
+# STEP 4: Build the custom Airflow Docker image.
+# This reads Dockerfile and installs packages from requirements.txt.
+# Packages include boto3, pandas, and snowflake connector.
+# ------------------------------------------------------------
+docker compose build
+
+
+# ------------------------------------------------------------
+# STEP 5: Initialize Airflow.
+# This creates/migrates Airflow metadata tables in Postgres.
+# It also creates the Airflow admin user from .env values.
+# Run this before starting the webserver and scheduler.
+# ------------------------------------------------------------
+docker compose up airflow-init
+
+
+# ------------------------------------------------------------
+# STEP 6: Start Airflow webserver and scheduler in background mode.
+# Webserver gives the Airflow UI on http://localhost:8080.
+# Scheduler reads DAGs and runs tasks.
+# ------------------------------------------------------------
+docker compose up -d airflow-webserver airflow-scheduler
+
+
+# ------------------------------------------------------------
+# STEP 7: Check whether all Docker containers are running.
+# You should see postgres, airflow-webserver, and airflow-scheduler.
+# The webserver should eventually show healthy.
+# ------------------------------------------------------------
+docker compose ps
+
+
+# ------------------------------------------------------------
+# STEP 8: Check Airflow DAG import errors.
+# Expected output should be: No data found
+# If errors appear, the DAG has a Python/package/config issue.
+# ------------------------------------------------------------
+docker compose exec -T airflow-scheduler airflow dags list-import-errors
+
+
+# ------------------------------------------------------------
+# STEP 9: List all DAGs loaded by Airflow.
+# Confirm that s3_to_snowflake_etl appears in the output.
+# ------------------------------------------------------------
+docker compose exec -T airflow-scheduler airflow dags list
+
+
+# ------------------------------------------------------------
+# STEP 10: Unpause the DAG.
+# Airflow will not schedule or run a paused DAG.
+# You can also do this from the Airflow UI toggle.
+# ------------------------------------------------------------
+docker compose exec -T airflow-scheduler airflow dags unpause s3_to_snowflake_etl
+
+
+# ------------------------------------------------------------
+# STEP 11: Trigger one manual DAG run.
+# This starts the full ETL flow:
+# extract_from_s3 -> transform_csv -> load_to_snowflake
+# ------------------------------------------------------------
+docker compose exec -T airflow-scheduler airflow dags trigger s3_to_snowflake_etl
+
+
+# ------------------------------------------------------------
+# STEP 12: List recent DAG runs.
+# Use this command to find the latest RUN_ID.
+# Copy the full run_id value, for example:
+# manual__2026-05-10T14:52:13+00:00
+# ------------------------------------------------------------
+docker compose exec -T airflow-scheduler airflow dags list-runs -d s3_to_snowflake_etl --no-backfill
+
+
+# ------------------------------------------------------------
+# STEP 13: Check task states for a specific DAG run.
+# Replace <RUN_ID> with the exact run_id copied from Step 12.
+# Example:
+# docker compose exec -T airflow-scheduler airflow tasks states-for-dag-run s3_to_snowflake_etl "manual__2026-05-10T14:52:13+00:00"
+# Expected states:
+# extract_from_s3   success
+# transform_csv     success
+# load_to_snowflake success
+# ------------------------------------------------------------
+docker compose exec -T airflow-scheduler airflow tasks states-for-dag-run s3_to_snowflake_etl "<RUN_ID>"
+
+
+# ------------------------------------------------------------
+# STEP 14: Search Airflow task logs from terminal.
+# This uses grep, which is available by default on macOS/Linux.
+# It shows important success lines and any error lines.
+# ------------------------------------------------------------
+grep -R -i -E "Downloaded|Raw CSV contains|Loaded|Marking task as SUCCESS|ERROR|Exception|failed" logs/dag_id=s3_to_snowflake_etl --include="*.log"
+
+
+# ------------------------------------------------------------
+# STEP 15: Verify loaded data in Snowflake.
+# This is not a terminal command.
+# Run this SQL in Snowflake worksheet.
+# It confirms that rows reached the staging table.
+# ------------------------------------------------------------
+# SELECT COUNT(*) FROM S3_CSV_STAGE;
+
+
+# ------------------------------------------------------------
+# STEP 16: Open Airflow UI in browser.
+# Use this to show the DAG graph, task logs, and run history.
+# Login username/password come from .env.
+# ------------------------------------------------------------
+# http://localhost:8080
+
+
+# ------------------------------------------------------------
+# STEP 17: Stop Airflow containers after class.
+# This stops containers but keeps the Airflow metadata volume.
+# Run this when the demo is complete.
+# ------------------------------------------------------------
+docker compose down
+
+
+# ------------------------------------------------------------
+# OPTIONAL: Stop containers and delete Airflow metadata volume.
+# Use carefully. This removes Airflow run history and admin user metadata.
+# Do not run this unless you want a fresh Airflow setup next time.
+# ------------------------------------------------------------
+# docker compose down -v

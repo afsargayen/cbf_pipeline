@@ -1,0 +1,16 @@
+# Ignore local environment files that contain secrets.
+.env
+# Ignore Airflow runtime logs.
+logs/*
+# Keep the logs directory in Git with a placeholder.
+!logs/.gitkeep
+# Ignore Python bytecode cache folders.
+__pycache__/
+# Ignore compiled Python bytecode files.
+*.pyc
+# Ignore macOS Finder metadata files.
+.DS_Store
+# Ignore local virtual environments.
+.venv/
+# Ignore temporary task files.
+tmp/

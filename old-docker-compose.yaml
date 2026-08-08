@@ -1,0 +1,122 @@
+# Docker Compose file for a local Apache Airflow ETL environment.
+
+# Shared Airflow configuration reused by every Airflow service.
+x-airflow-common: &airflow-common
+  # Build a small custom Airflow image with this project's Python dependencies.
+  build:
+    # Use the current project folder as the Docker build context.
+    context: .
+    # Use the local Dockerfile to install requirements.txt.
+    dockerfile: Dockerfile
+  # Load project and credential settings from the local .env file.
+  env_file:
+    # Read AWS, Snowflake, and Airflow values from this file when it exists.
+    - path: .env
+      # Allow Compose validation before the learner creates .env from .env.example.
+      required: false
+  # Set environment variables used by Airflow and the DAG.
+  environment:
+    # Use LocalExecutor so scheduled tasks can run without Celery.
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    # Store Airflow metadata in the Postgres service.
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+    # Disable loading example DAGs so the UI stays focused on this project.
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    # Keep DAG files visible immediately while learning locally.
+    AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL: 10
+  # Mount local project folders into the Airflow containers.
+  volumes:
+    # Mount DAGs so edits in VS Code appear in Airflow.
+    - ./dags:/opt/airflow/dags
+    # Mount logs so task logs persist on the host machine.
+    - ./logs:/opt/airflow/logs
+    # Mount utils so utils must be read on the host machine.
+    - ./utils:/opt/airflow/utils
+  # Wait for Postgres before starting Airflow services.
+  depends_on:
+    # Require a healthy Postgres container.
+    postgres:
+      condition: service_healthy
+
+# Services that make up the local Airflow environment.
+services:
+  # Postgres stores Airflow metadata such as DAG runs and task states.
+  postgres:
+    # Use a stable Postgres image supported by Airflow.
+    image: postgres:13
+    # Configure the Airflow metadata database.
+    environment:
+      # Create the Airflow database user.
+      POSTGRES_USER: airflow
+      # Create the Airflow database password.
+      POSTGRES_PASSWORD: airflow
+      # Create the Airflow metadata database.
+      POSTGRES_DB: airflow
+    # Persist Postgres metadata between container restarts.
+    volumes:
+      # Store database files in a named Docker volume.
+      - postgres-db-volume:/var/lib/postgresql/data
+    # Healthcheck lets Airflow wait until Postgres is ready.
+    healthcheck:
+      # Check whether Postgres accepts connections.
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      # Run the healthcheck every ten seconds.
+      interval: 10s
+      # Allow five seconds for each healthcheck.
+      timeout: 5s
+      # Retry the healthcheck five times before marking unhealthy.
+      retries: 5
+
+  # One-time initializer that creates the Airflow database and admin user.
+  airflow-init:
+    # Reuse the common Airflow image, env vars, volumes, and dependency setup.
+    <<: *airflow-common
+    # Run database migrations and create an admin user.
+    command: >
+      bash -c "airflow db migrate &&
+      airflow users create
+      --username $${AIRFLOW_ADMIN_USERNAME:-admin}
+      --password $${AIRFLOW_ADMIN_PASSWORD:-admin}
+      --firstname Airflow
+      --lastname Admin
+      --role Admin
+      --email $${ALERT_EMAIL:-admin@example.com}"
+    # Do not restart after successful initialization.
+    restart: "no"
+
+  # Airflow webserver provides the browser UI at http://localhost:8080.
+  airflow-webserver:
+    # Reuse the common Airflow image, env vars, volumes, and dependency setup.
+    <<: *airflow-common
+    # Start the Airflow webserver.
+    command: webserver
+    # Restart if the webserver exits unexpectedly.
+    restart: always
+    # Expose the Airflow UI on the host machine.
+    ports:
+      # Map host port 8080 to container port 8080.
+      - "8080:8080"
+    # Check whether the webserver is healthy.
+    healthcheck:
+      # Call Airflow's built-in health endpoint.
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      # Run the healthcheck every thirty seconds.
+      interval: 30s
+      # Allow ten seconds for each healthcheck.
+      timeout: 10s
+      # Retry the healthcheck five times before marking unhealthy.
+      retries: 5
+
+  # Airflow scheduler watches DAGs and launches scheduled task runs.
+  airflow-scheduler:
+    # Reuse the common Airflow image, env vars, volumes, and dependency setup.
+    <<: *airflow-common
+    # Start the Airflow scheduler.
+    command: scheduler
+    # Restart if the scheduler exits unexpectedly.
+    restart: always
+
+# Named Docker volumes used by this project.
+volumes:
+  # Persistent metadata database storage.
+  postgres-db-volume:

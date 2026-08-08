@@ -1,0 +1,12 @@
+# Do not copy local Airflow logs into the Docker image build context.
+logs/
+# Do not copy Python cache files into the Docker image build context.
+__pycache__/
+# Do not copy nested Python cache files into the Docker image build context.
+**/__pycache__/
+# Do not copy compiled Python files into the Docker image build context.
+*.pyc
+# Do not copy local secret environment files into the Docker image build context.
+.env
+# Do not copy macOS metadata into the Docker image build context.
+.DS_Store
